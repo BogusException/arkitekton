@@ -1,0 +1,89 @@
+# Saving money with architekton
+
+Read this first: a normal interactive session does not save money by default. Jobs are the feature that can.
+
+## Why a normal session shows no savings
+
+1. **The model is chosen before your first prompt.** The wrapper picks the model when the session starts. It does not read your prompt. It uses your project settings, then your architekton `default_model`, then `~/.claude/settings.json`. If any of these names a model, that model wins. The installer sets `default_model` to `sonnet`, so every session starts on Sonnet.
+2. **Savings are measured against a baseline.** The baseline is the `model` in `~/.claude/settings.json` (Sonnet if unset). A Sonnet session against a Sonnet baseline saves $0.00 by definition.
+3. **The mid-session hook only advises.** It can suggest `/model haiku` or `/model opus` after a prompt. It cannot switch the model. It prints nothing when the model already matches the prompt.
+
+To see a saving from sessions alone, the session must start on a cheaper model than the baseline. Start one yourself: `claude --model haiku`. The cost journal records it as Haiku against the Sonnet baseline.
+
+## Jobs: where the saving is
+
+`advisor.py run` splits one goal into tasks. A strong planner model (set by `job.orchestrator_model`) writes the task list. Cheap worker models (default `haiku`) run the tasks in parallel. You pay for expensive thinking once, and for the bulk work at the cheap rate.
+
+From your clone of architekton:
+
+```bash
+python3 src/architekton/advisor.py run "Review each Python file in ~/myproject/src and write a one-paragraph summary of each"
+```
+
+A live table shows each task: waiting, running, complete or error. Worker output goes to `~/.claude/architekton/jobs/<timestamp>/<task>.txt`.
+
+Useful flags:
+
+| Flag | Meaning |
+|---|---|
+| `--worker-model haiku` | Model for workers when the planner does not pick one. |
+| `--orchestrator-model opus` | Model for the planner. |
+| `--max-parallel 4` | Workers at the same time. |
+| `--timeout 300` | Seconds before a worker is killed. |
+| `--thinking low` | Thinking effort for all workers: `low`, `med`, `high`, `ext`. |
+
+## How to write a job that saves money
+
+A job saves money when most of the work is many independent, mechanical pieces.
+
+Good jobs:
+- "Write a docstring for every function in each file under `src/`." One task per file.
+- "Summarize each document in `notes/` in two sentences."
+- "Check each module for unused imports and list them."
+
+Poor jobs:
+- One small task. The planner call costs more than it saves.
+- Tasks where each step needs the result of the last. They cannot run in parallel.
+- Work that needs deep reasoning across the whole codebase. Workers on a cheap model do each piece alone, so they cannot see the whole.
+
+Rules that help:
+1. Name the files or folders. Workers start with no memory of your session.
+2. Say what each piece of output should look like.
+3. Say where results go, or ask for stdout.
+4. Ask for one result per file or per item. The planner then makes one task for each.
+
+## Check what happened
+
+```bash
+python3 src/architekton/advisor.py report --days 1
+python3 src/architekton/advisor.py savings
+python3 reports/ark_viewer.py --open
+```
+
+## What a job really costs (measured)
+
+We ran three small jobs on a five-file sample project, one task per file, and ran one of them again as a single plain Sonnet session.
+
+| | Job (Opus planner + Haiku workers) | Plain Sonnet session |
+|---|---|---|
+| Cost | $1.02 | $0.51 |
+| Wall-clock | about 80 s | about 34 s |
+
+Each Haiku worker cost about $0.02. The Opus planner cost about $0.90. Every Claude Code session loads a fixed context before it reads your prompt (about 100,000 tokens on the machine we tested: instructions, hooks, tools). The planner pays that at Opus prices, once per job. Each worker pays it at Haiku prices. We tried `--strict-mcp-config` and `--disable-slash-commands`, and they did not reduce it.
+
+So a job pays off only when the work is big enough that Sonnet would spend well over the planner's roughly $1. Many tasks that each need real work (reading large files, long output) clear that bar. Five tiny file checks do not.
+
+Rules of thumb:
+- Under about 10 small tasks, run a plain session.
+- Use a job for dozens of tasks, or tasks that each read a lot.
+- Set `job.orchestrator_model` to `sonnet` to cut the planner cost by half, if plans stay good enough.
+
+## Reading the savings number
+
+The "saved" figure compares each session's tokens priced at the baseline model with the same tokens at the model that ran. It counts the fixed context of every worker at Sonnet prices. A plain session pays that context once. In the test above the journal reported about $1.84 saved for the five-file job, while the job actually cost $0.51 more than the plain session. Treat the figure as "cheaper per token", not as "cheaper than the alternative". To judge a job, run the same work as a plain session once and compare the two totals.
+
+Job sessions are journaled at the model that ran them since 0.2.0. Older job records were journaled at the starting session's model, so do not compare them with newer ones.
+
+## Settings
+
+Defaults live in `~/.claude/architekton/config.json`, section `job`. A project can override them in `.claude/architekton.json`. See `docs/customizing.md`.

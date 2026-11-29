@@ -1,0 +1,83 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.4.0] - 2026-11-29 -- CRC32(src/architekton/advisor.py) `C5C4E070`
+
+### Added
+
+- `scripts/system-test.sh`: live end-to-end test. Runs a job that names no models, then checks the planner's own decisions (3 or more tasks, 2 or more models, 2 or more tasks starting at once, every task finished, 2 or more models in the cost journal). About 90 seconds.
+- `plan.json` in each job folder: the planner's task list with the model, thinking level and dependencies it chose.
+- `scripts/update-client.sh`: updates a user clone to the latest release, clones it first if missing, installs it and runs the self-check. `gitUpdate.sh` calls it.
+
+### Changed
+
+- `gitUpdate.sh` is now a dispatcher. In a user clone it runs `scripts/update-client.sh`. In the dev clone (the one with `scripts/update-dev.sh`) it also tests, commits, pushes to the local repo and publishes to GitHub first, then updates a user clone at `~/Apps/arkitekton`.
+- The public repository is now `BogusException/arkitekton` (the old name misspelled the project). The previous repository was deleted. `scripts/update-client.sh` repoints an existing clone at the new URL. A clone from before the rename that lacks the script needs `git remote set-url origin https://github.com/BogusException/arkitekton.git` once.
+- Docs: `README.md`, `docs/install.md`, `docs/how-it-works.md`, `docs/contributing.md`, `docs/troubleshooting.md` and `CHEATSHEET.md` now describe `gitUpdate.sh`, `architekton-doctor`, `scripts/system-test.sh` and the PATH-order check. The old `git pull` update instruction is gone.
+- Public commits are authored as the repo owner's GitHub no-reply address. `publish.sh` refuses a commit that carries any other identity and checks that the remote holds what it just built.
+
+### Fixed
+
+- A worker killed by the timeout now says so in its job output file. The file was empty apart from warnings.
+
+## [0.3.0] - 2026-11-28 -- CRC32(src/architekton/advisor.py) `CF8EEF42`
+
+### Added
+
+- `architekton-doctor` (`advisor.py doctor`): runtime self-check for the wrapper position on PATH, the real `claude` binary, config and model resolution, hook registration, journal write access and recent wrapper errors. Prints a fix per failure. The installer runs it at the end, and the wrapper runs it once a day and prints only problems.
+- The warn hook shows a once-per-session notice when a session did not start through the wrapper (no model was selected for it).
+- `gitUpdate.sh`: one command to update. In a client clone (origin on github.com) it fetches the public branch, hard-resets, reinstalls and runs the self-check. In a dev clone it commits tracked changes (when given a message), rebases on origin/main, pushes to origin and reinstalls. It never pushes to GitHub.
+
+### Fixed
+
+- `scripts/install.sh` only checked that `~/bin` was somewhere in PATH. When another directory holding a `claude` came first (`~/.local/bin` on one machine), the wrapper was bypassed and no session used architekton. The check now requires `~/bin` to come before any other `claude`, and `--yes` adds the PATH line to the shell profile.
+
+### Changed
+
+- `docs/saving-money.md`: added measured job cost against a plain session (a five-file job cost $1.02 and 80 s; the same work in one plain Sonnet session cost $0.51 and 34 s) and the rule of thumb for when a job pays off.
+- Data viewer: the "saved" figure is now labelled "cheaper per token vs baseline" with an explanation. It prices the same tokens at the baseline model and ignores the fixed context each extra job session adds, so it can show a saving for a job that costs more than a plain session.
+- Dev tooling (not shipped in the public release): `.githooks/pre-push` refuses any ref except `public` pushed to a GitHub URL, after a `main` branch holding private files was found on the public repo and deleted. `RELEASING.md` documents the rule.
+
+## [0.2.0] - 2026-11-28 -- CRC32(src/architekton/advisor.py) `17B681D6`
+
+### Added
+
+- `reports/ark_viewer.py`: read-only HTML dashboard for the cost journal, sessions, pricing and benchmark data (savings, what-if model costs, activity, benchmark comparison). `--host HOST` collects the data over ssh and renders on the local machine. Standalone; nothing in `src/` depends on it.
+- `docs/saving-money.md`: why a normal session shows no saving, how to write a job that does, how to check the result, and a known limitation (worker sessions are journaled at the parent session's model).
+- `CHEATSHEET.md` at the repo root: update, verify, view-data and everyday commands. Documents that each release replaces the `public` branch, so a plain `git pull` fails and a fetch followed by a hard reset is the update path.
+- `scripts/preflight.py --detect` mode: describes whatever is currently installed on a machine without pass/fail judgment -- identifies wrapper type (architekton, auto-brain predecessor, unknown binary, symlink), lists all hook registrations in `settings.json`, shows all installed skills and mod status, reports Claude Code version. Use this before installing on a machine with an unknown prior state.
+- `scripts/install.sh --force` / `-f`: backs up and replaces an unrecognised wrapper instead of refusing. The error message now directs to `preflight.py --detect` to identify what is there first.
+- `scripts/preflight.py` -- cross-platform pre/post-install verification; checks Python version, jq, Claude Code binary, wrapper integrity, all installed modules and hook scripts, hook registration in `settings.json`, skill directory, and mod status
+- `docs/windows.md` -- WSL2 requirements, known issues, and Windows-specific install guidance
+- `docs/contributing.md` -- developer setup: venv, git hooks, contributor settings, test commands
+- Interactive PATH auto-fix in `scripts/install.sh`: detects shell profile and offers to append `~/bin` during interactive install
+
+### Fixed
+
+- Job runner cost accounting: planner and worker sessions inherited the parent session's `ARCHITEKTON_MODEL`, so the Stop hook journaled a Haiku worker at Sonnet prices. Job cost was overstated and savings always read $0. The runner and orchestrator now set `ARCHITEKTON_MODEL` to the model they launch. Records written by earlier versions stay wrong; do not compare them with new ones.
+- `scripts/preflight.py --detect`: non-text binaries (Bun/ELF Claude Code executable) were labeled "binary (unreadable)" instead of "upstream binary" -- wrappers are always shell scripts, so an unreadable file is by definition not ours
+
+- `scripts/install.sh` resolved to its own subdirectory instead of the project root when invoked as `bash scripts/install.sh`; all source file copies failed on a fresh clone
+
+## [0.1.0] - 2026-11-26
+
+Initial public release.
+
+### Added
+
+- Automatic model selection (Opus/Sonnet/Haiku) at Claude Code session start via `~/bin/claude` wrapper
+- Heuristic complexity classifier -- scores prompts with no LLM calls, no network required
+- Project fingerprinting reads `.mkproj`, `CLAUDE.md`, and dependency files to bias model selection
+- Per-project cost journal (`~/.claude/architekton/cost-journal.jsonl`) with `architekton report`
+- Multi-agent job runner (`architekton run`) with parallel task execution and dependency resolution
+- Interactive TUI for configuration (`architekton-configure`)
+- `/architekton` skill for in-session job dispatch
+- Mid-session mismatch advisory via `UserPromptSubmit` hook
+- `architekton-warn` Claude Code mod for in-process model tier warnings
+- `scripts/install.sh` and `scripts/uninstall.sh` with backup and clean reversal
+- Benchmark suite (`tests/benchmarks/`) for cost/speed/quality comparison
+
+### Known issues
+
+- `UserPromptSubmit` hooks do not receive `CLAUDE_MODEL` in subprocess environments (upstream: anthropics/claude-code#111757). The warn hook reads `ARCHITEKTON_MODEL` exported by the wrapper instead.
