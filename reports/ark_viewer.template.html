@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architekton Data Viewer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e4e7ec;--a:#2563eb;--b:#f59e0b;--c:#0d9488;--d:#7c3aed;--bad:#dc2626;--ok:#16a34a}
+@media (prefers-color-scheme:dark){:root{--bg:#10141c;--card:#171c26;--ink:#e6e9ef;--mute:#9aa4b5;--line:#283042;--a:#60a5fa;--b:#fbbf24;--c:#2dd4bf;--d:#a78bfa;--bad:#f87171;--ok:#4ade80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:20px 16px 8px;max-width:1200px;margin:0 auto}
+h1{margin:0 0 4px;font-size:22px}
+h2{font-size:17px;margin:32px 0 4px}
+.sub{color:var(--mute);font-size:13px}
+main{max-width:1200px;margin:0 auto;padding:0 16px 48px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:12px}
+select{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
+label{font-size:13px;color:var(--mute)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:12px}
+.kpi,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.kpi .v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}
+.kpi .l{font-size:12px;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:12px}
+.card h3{margin:0 0 2px;font-size:14px}
+.card p{margin:0 0 8px;font-size:12px;color:var(--mute)}
+.wrap{position:relative;height:260px}
+.note{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--b);border-radius:6px;padding:10px 14px;margin-top:12px;font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mute);font-weight:600;cursor:pointer;white-space:nowrap}
+td.n,th.n{text-align:right}
+.pass{color:var(--ok)}.fail{color:var(--bad)}
+.scroll{overflow-x:auto;max-height:340px;overflow-y:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Architekton data viewer</h1>
+  <div class="sub" id="gen"></div>
+  <div class="bar">
+    <label>Project <select id="proj"></select></label>
+    <label>Benchmark run <select id="run"></select></label>
+  </div>
+</header>
+<main>
+  <h2>Savings</h2>
+  <div class="kpis" id="kpis"></div>
+  <div class="note" id="verdict"></div>
+  <div class="grid">
+    <div class="card"><h3>Actual vs baseline cost by project</h3><p>Baseline is what the session would have cost on the default model. Identical bars mean no saving.</p><div class="wrap"><canvas id="c_proj"></canvas></div></div>
+    <div class="card"><h3>What-if: same tokens, different model</h3><p>Total cost of every recorded session if it had run on each tier at current prices. Assumes token counts would not change.</p><div class="wrap"><canvas id="c_whatif"></canvas></div></div>
+    <div class="card"><h3>Where the money goes</h3><p>Cost by token type for each tier. Cache reads dominate long sessions.</p><div class="wrap"><canvas id="c_costtype"></canvas></div></div>
+    <div class="card"><h3>Cumulative spend</h3><p>Running total of actual cost per session. Hover for the session.</p><div class="wrap"><canvas id="c_cum"></canvas></div></div>
+  </div>
+
+  <h2>Activity</h2>
+  <div class="grid">
+    <div class="card"><h3>Sessions and turns per day</h3><p>From the cost journal. Click a legend item to hide it.</p><div class="wrap"><canvas id="c_daily"></canvas></div></div>
+    <div class="card"><h3>Sessions by project</h3><p>Share of journal entries.</p><div class="wrap"><canvas id="c_pie"></canvas></div></div>
+    <div class="card"><h3>Session length</h3><p>Turns per session, bucketed.</p><div class="wrap"><canvas id="c_hist"></canvas></div></div>
+    <div class="card"><h3>Time of day</h3><p>Session ends by local hour.</p><div class="wrap"><canvas id="c_hour"></canvas></div></div>
+    <div class="card"><h3>Turns vs cost</h3><p>One dot per priced session. Outliers are expensive for their length.</p><div class="wrap"><canvas id="c_scatter"></canvas></div></div>
+    <div class="card"><h3>Model mix</h3><p>Model used per journal entry. A single slice means the wrapper never switched model.</p><div class="wrap"><canvas id="c_model"></canvas></div></div>
+  </div>
+
+  <h2>Benchmarks</h2>
+  <div class="sub" id="benchsub"></div>
+  <div class="kpis" id="bkpis"></div>
+  <div class="grid">
+    <div class="card"><h3>Wall-clock time, architekton vs plain</h3><p>Seconds per test. Lower is better.</p><div class="wrap" style="height:320px"><canvas id="c_btime"></canvas></div></div>
+    <div class="card"><h3>Tokens, architekton vs plain</h3><p>Estimated from turn counts (turns x 2000), so treat as relative.</p><div class="wrap" style="height:320px"><canvas id="c_btok"></canvas></div></div>
+    <div class="card"><h3>Speedup by category</h3><p>Mean of plain time / architekton time. Above 1 means architekton is faster.</p><div class="wrap"><canvas id="c_bspeed"></canvas></div></div>
+    <div class="card"><h3>Test results</h3><p>Pass and fail per category.</p><div class="wrap"><canvas id="c_bpass"></canvas></div></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h3>Classification accuracy</h3><p>Expected vs selected model for each classification test.</p><div class="scroll"><table id="t_class"></table></div></div>
+
+  <h2>Raw tables</h2>
+  <div class="card"><h3>Sessions</h3><p>Click a header to sort.</p><div class="scroll"><table id="t_sess"></table></div></div>
+  <div class="card" style="margin-top:12px"><h3>Pricing snapshot</h3><p id="pricesub"></p><div class="scroll"><table id="t_price"></table></div></div>
+</main>
+
+<script>
+const DATA = /*__DATA__*/null;
+const $ = id => document.getElementById(id);
+const usd = v => v == null ? "-" : "$" + v.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const num = v => v == null ? "-" : Math.round(v).toLocaleString();
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const charts = {};
+
+function draw(id, cfg) {
+  if (charts[id]) charts[id].destroy();
+  cfg.options = Object.assign({responsive: true, maintainAspectRatio: false}, cfg.options || {});
+  charts[id] = new Chart($(id), cfg);
+}
+function styleChart() {
+  Chart.defaults.color = css("--mute");
+  Chart.defaults.borderColor = css("--line");
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+}
+const palette = () => [css("--a"), css("--b"), css("--c"), css("--d"), "#ef4444", "#64748b", "#14b8a6", "#ec4899"];
+const sum = (a, f) => a.reduce((s, x) => s + (f(x) || 0), 0);
+const dayKey = d => d.toLocaleDateString("en-CA");
+
+function tableFill(el, cols, rows, sortable) {
+  let sortCol = null, asc = true;
+  const render = () => {
+    const data = sortCol == null ? rows : [...rows].sort((x, y) => {
+      const a = x[sortCol], b = y[sortCol];
+      return (a > b ? 1 : a < b ? -1 : 0) * (asc ? 1 : -1);
+    });
+    el.innerHTML = "<thead><tr>" + cols.map(c => `<th class="${c.n ? "n" : ""}" data-k="${c.k}">${c.h}</th>`).join("") + "</tr></thead><tbody>" +
+      data.map(r => "<tr>" + cols.map(c => `<td class="${c.n ? "n" : ""}">${c.f ? c.f(r[c.k], r) : (r[c.k] ?? "")}</td>`).join("") + "</tr>").join("") + "</tbody>";
+    if (sortable) el.querySelectorAll("th").forEach(th => th.onclick = () => {
+      const k = th.dataset.k; asc = sortCol === k ? !asc : true; sortCol = k; render();
+    });
+  };
+  render();
+}
+
+function init() {
+  const projects = [...new Set([...DATA.journal.map(r => r.project), ...DATA.sessions.map(r => r.project)])].sort();
+  $("proj").innerHTML = '<option value="">All projects</option>' + projects.map(p => `<option>${p}</option>`).join("");
+  const runs = DATA.benchmarks;
+  const sorted = [...runs].sort((a, b) => b.tests.length - a.tests.length || b.run_id.localeCompare(a.run_id));
+  $("run").innerHTML = sorted.map(r => `<option value="${r.run_id}">${r.run_id} (${r.mode}, ${r.tests.length} tests)</option>`).join("");
+  $("proj").onchange = render; $("run").onchange = render;
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+  render();
+}
+
+function priceOf(sess, p) {
+  const M = 1e6;
+  const parts = {
+    input: (sess.tokens_in || 0) * p.input_per_1m / M,
+    output: (sess.tokens_out || 0) * p.output_per_1m / M,
+    "cache read": (sess.tokens_cache_read || 0) * p.cache_read / M,
+    "cache write": ((sess.tokens_cache_write_5m || 0) * p.cache_write_5m + (sess.tokens_cache_write_1h || 0) * p.cache_write_1h) / M,
+  };
+  return parts;
+}
+
+function render() {
+  styleChart();
+  const proj = $("proj").value;
+  const J = DATA.journal.filter(r => !proj || r.project === proj).map(r => ({...r, t: new Date(r.date)}));
+  const S = DATA.sessions.filter(r => !proj || r.project === proj).map(r => ({...r, t: new Date(r.date)}));
+  const tiers = DATA.pricing.tiers;
+  const P = palette();
+
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  $("gen").textContent = `${J.length} journal entries, ${S.length} priced sessions, ${DATA.benchmarks.length} benchmark runs. Times shown in ${tz}. Prices fetched ${DATA.pricing.fetched_at ? DATA.pricing.fetched_at.slice(0, 10) : "never"}.`;
+
+  // KPIs
+  const actual = sum(S, s => s.cost_actual_usd), base = sum(S, s => s.cost_baseline_usd);
+  const saved = base - actual, pct = base > 0 ? saved / base * 100 : 0;
+  const first = J.length ? new Date(Math.min(...J.map(r => r.t))) : null, last = J.length ? new Date(Math.max(...J.map(r => r.t))) : null;
+  const days = first ? Math.max(1, Math.round((last - first) / 864e5) + 1) : 0;
+  const kp = [
+    [usd(actual), "actual spend (priced sessions)"], [usd(base), "baseline spend"],
+    [usd(saved), "cheaper per token vs baseline (not vs a plain session)"], [pct.toFixed(1) + "%", "saving rate"],
+    [num(J.length), "journal sessions"], [num(sum(J, r => r.turns)), "total turns"],
+    [days + " d", "journal span"], [S.length ? usd(actual / S.length) : "-", "avg cost per session"],
+  ];
+  $("kpis").innerHTML = kp.map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  const models = [...new Set(S.map(s => s.model))], bases = [...new Set(S.map(s => s.baseline_model))];
+  $("verdict").innerHTML = saved === 0 && S.length
+    ? `<b>Recorded savings are zero.</b> Every priced session ran on ${models.join(", ")} and the baseline was ${bases.join(", ")}, so actual equals baseline by construction. The tool has not yet run a session on a cheaper model than the default, so there is nothing to save. The what-if chart shows what a different model choice would change.`
+    : `Recorded difference: ${usd(saved)} (${pct.toFixed(1)}%) across ${S.length} sessions. This prices the same tokens at the baseline model. It does not count the fixed context every extra job session adds, so a job can look cheaper here and still cost more than one plain session. See docs/saving-money.md.`;
+
+  // Actual vs baseline by project
+  const byProj = {};
+  S.forEach(s => { const o = byProj[s.project] ||= {a: 0, b: 0}; o.a += s.cost_actual_usd || 0; o.b += s.cost_baseline_usd || 0; });
+  const pk = Object.keys(byProj);
+  draw("c_proj", {type: "bar", data: {labels: pk, datasets: [
+    {label: "Actual", data: pk.map(k => byProj[k].a), backgroundColor: P[0]},
+    {label: "Baseline", data: pk.map(k => byProj[k].b), backgroundColor: P[1]}]},
+    options: {scales: {y: {ticks: {callback: v => "$" + v}}}, plugins: {tooltip: {callbacks: {label: c => `${c.dataset.label}: ${usd(c.parsed.y)}`}}}}});
+
+  // What-if by tier
+  const tk = CURRENT_TIERS.filter(t => tiers[t]);
+  const parts = ["input", "output", "cache read", "cache write"];
+  const tierParts = tk.map(t => { const acc = {input: 0, output: 0, "cache read": 0, "cache write": 0}; S.forEach(s => { const x = priceOf(s, tiers[t]); parts.forEach(k => acc[k] += x[k]); }); return acc; });
+  const tierTotals = tierParts.map(a => parts.reduce((s, k) => s + a[k], 0));
+  draw("c_whatif", {type: "bar", data: {labels: tk.map(t => tiers[t].model_name), datasets: [{label: "Total cost", data: tierTotals, backgroundColor: tk.map((t, i) => models.includes(t) ? P[1] : P[0])}]},
+    options: {plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => {
+      const d = tierTotals[c.dataIndex] - actual; return `${usd(c.parsed.y)} (${d >= 0 ? "+" : "-"}${usd(Math.abs(d))} vs actual)`; }}}}, scales: {y: {ticks: {callback: v => "$" + v}}}}});
+  draw("c_costtype", {type: "bar", data: {labels: tk.map(t => t), datasets: parts.map((k, i) => ({label: k, data: tierParts.map(a => a[k]), backgroundColor: P[i]}))},
+    options: {scales: {x: {stacked: true}, y: {stacked: true, ticks: {callback: v => "$" + v}}}, plugins: {tooltip: {callbacks: {label: c => `${c.dataset.label}: ${usd(c.parsed.y)}`}}}}});
+
+  // Cumulative spend
+  let run = 0;
+  const cum = S.map(s => { run += s.cost_actual_usd || 0; return {x: s.t.getTime(), y: run, p: s.project}; });
+  draw("c_cum", {type: "line", data: {datasets: [{label: "Cumulative USD", data: cum, borderColor: P[0], backgroundColor: P[0], pointRadius: 2, stepped: true}]},
+    options: {parsing: false, scales: {x: {type: "linear", ticks: {callback: v => new Date(v).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})}}, y: {ticks: {callback: v => "$" + v}}},
+      plugins: {legend: {display: false}, tooltip: {callbacks: {title: i => new Date(i[0].parsed.x).toLocaleString(), label: c => `${usd(c.parsed.y)} (${c.raw.p})`}}}}});
+
+  // Daily
+  const daily = {};
+  J.forEach(r => { const k = dayKey(r.t); const o = daily[k] ||= {s: 0, t: 0}; o.s++; o.t += r.turns || 0; });
+  const dk = Object.keys(daily).sort();
+  draw("c_daily", {type: "bar", data: {labels: dk, datasets: [
+    {label: "Sessions", data: dk.map(k => daily[k].s), backgroundColor: P[0], yAxisID: "y"},
+    {label: "Turns", type: "line", data: dk.map(k => daily[k].t), borderColor: P[1], backgroundColor: P[1], yAxisID: "y1", tension: .2}]},
+    options: {scales: {y: {position: "left", title: {display: true, text: "sessions"}}, y1: {position: "right", grid: {drawOnChartArea: false}, title: {display: true, text: "turns"}}}}});
+
+  // Pie
+  const cnt = {}; J.forEach(r => cnt[r.project] = (cnt[r.project] || 0) + 1);
+  const ck = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
+  draw("c_pie", {type: "doughnut", data: {labels: ck, datasets: [{data: ck.map(k => cnt[k]), backgroundColor: ck.map((_, i) => P[i % P.length]), borderColor: css("--card")}]},
+    options: {plugins: {legend: {position: "right"}}}});
+
+  // Histogram
+  const edges = [0, 5, 10, 20, 40, 80, 160, 1e9], labels = ["1-5", "6-10", "11-20", "21-40", "41-80", "81-160", "160+"];
+  const hist = labels.map(() => 0);
+  J.forEach(r => { const t = r.turns || 0; for (let i = 0; i < labels.length; i++) if (t <= edges[i + 1]) { hist[i]++; break; } });
+  draw("c_hist", {type: "bar", data: {labels, datasets: [{label: "Sessions", data: hist, backgroundColor: P[2]}]}, options: {plugins: {legend: {display: false}}, scales: {x: {title: {display: true, text: "turns"}}}}});
+
+  // Hour of day
+  const hrs = Array(24).fill(0); J.forEach(r => hrs[r.t.getHours()]++);
+  draw("c_hour", {type: "bar", data: {labels: hrs.map((_, i) => String(i).padStart(2, "0")), datasets: [{label: "Sessions", data: hrs, backgroundColor: P[3]}]}, options: {plugins: {legend: {display: false}}}});
+
+  // Scatter
+  draw("c_scatter", {type: "scatter", data: {datasets: [...new Set(S.map(s => s.project))].map((p, i) => ({label: p, data: S.filter(s => s.project === p).map(s => ({x: s.turns, y: s.cost_actual_usd})), backgroundColor: P[i % P.length]}))},
+    options: {scales: {x: {title: {display: true, text: "turns"}}, y: {title: {display: true, text: "USD"}, ticks: {callback: v => "$" + v}}}, plugins: {tooltip: {callbacks: {label: c => `${c.dataset.label}: ${c.parsed.x} turns, ${usd(c.parsed.y)}`}}}}});
+
+  // Model mix
+  const mm = {}; J.forEach(r => mm[r.model] = (mm[r.model] || 0) + 1);
+  const mk = Object.keys(mm);
+  draw("c_model", {type: "doughnut", data: {labels: mk, datasets: [{data: mk.map(k => mm[k]), backgroundColor: mk.map((_, i) => P[i % P.length]), borderColor: css("--card")}]}, options: {plugins: {legend: {position: "right"}}}});
+
+  renderBench(P);
+
+  tableFill($("t_sess"), [
+    {k: "date", h: "When", f: v => new Date(v).toLocaleString()}, {k: "project", h: "Project"}, {k: "model", h: "Model"},
+    {k: "turns", h: "Turns", n: 1}, {k: "tokens_out", h: "Out tok", n: 1, f: num}, {k: "tokens_cache_read", h: "Cache read", n: 1, f: num},
+    {k: "cost_actual_usd", h: "Actual", n: 1, f: usd}, {k: "cost_baseline_usd", h: "Baseline", n: 1, f: usd}], S, true);
+  $("pricesub").textContent = `Fetched ${DATA.pricing.fetched_at || "never"}. USD per million tokens.`;
+  tableFill($("t_price"), [{k: "model_name", h: "Model"}, {k: "tier", h: "Tier"}, {k: "input_per_1m", h: "Input", n: 1}, {k: "output_per_1m", h: "Output", n: 1},
+    {k: "cache_write_5m", h: "Cache write 5m", n: 1}, {k: "cache_write_1h", h: "Cache write 1h", n: 1}, {k: "cache_read", h: "Cache read", n: 1}], DATA.pricing.all, true);
+}
+
+const CURRENT_TIERS = ["haiku", "sonnet", "opus", "fable"];
+
+function renderBench(P) {
+  const run = DATA.benchmarks.find(r => r.run_id === $("run").value);
+  if (!run) { $("benchsub").textContent = "No benchmark runs found."; return; }
+  const T = run.tests, timed = T.filter(t => t.ark_s != null && t.plain_s != null);
+  const pass = T.filter(t => t.status === "pass").length;
+  $("benchsub").textContent = `Run ${run.run_id}, mode ${run.mode}. ${timed.length} of ${T.length} tests have both architekton and plain timings.`;
+  const meanSpeed = timed.length ? timed.reduce((s, t) => s + t.plain_s / t.ark_s, 0) / timed.length : null;
+  const faster = timed.filter(t => t.ark_s < t.plain_s).length;
+  const arkTok = sum(timed, t => t.ark_tokens), plainTok = sum(timed, t => t.plain_tokens);
+  const k = [[`${pass}/${T.length}`, "tests passed"], [meanSpeed == null ? "-" : meanSpeed.toFixed(2) + "x", "mean speedup (plain / ark time)"],
+    [`${faster}/${timed.length}`, "tests where ark was faster"], [plainTok ? (arkTok / plainTok).toFixed(1) + "x" : "-", "ark token use vs plain"],
+    [num(sum(timed, t => t.ark_s)) + " s", "total ark time"], [num(sum(timed, t => t.plain_s)) + " s", "total plain time"]];
+  $("bkpis").innerHTML = k.map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  const ids = timed.map(t => t.id);
+  const tip = {tooltip: {callbacks: {title: i => { const t = timed[i[0].dataIndex]; return `${t.id} ${t.name || ""}`; }}}};
+  draw("c_btime", {type: "bar", data: {labels: ids, datasets: [{label: "architekton", data: timed.map(t => t.ark_s), backgroundColor: P[0]}, {label: "plain", data: timed.map(t => t.plain_s), backgroundColor: P[1]}]},
+    options: {plugins: tip, scales: {y: {title: {display: true, text: "seconds"}}}}});
+  draw("c_btok", {type: "bar", data: {labels: ids, datasets: [{label: "architekton", data: timed.map(t => t.ark_tokens), backgroundColor: P[0]}, {label: "plain", data: timed.map(t => t.plain_tokens), backgroundColor: P[1]}]},
+    options: {plugins: tip, scales: {y: {title: {display: true, text: "tokens (estimated)"}}}}});
+
+  const cats = [...new Set(T.map(t => t.category))];
+  const catSpeed = cats.map(c => { const x = timed.filter(t => t.category === c); return x.length ? x.reduce((s, t) => s + t.plain_s / t.ark_s, 0) / x.length : null; });
+  draw("c_bspeed", {type: "bar", data: {labels: cats, datasets: [{label: "Speedup", data: catSpeed, backgroundColor: catSpeed.map(v => v != null && v >= 1 ? css("--ok") : css("--bad"))}]},
+    options: {indexAxis: "y", plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => c.parsed.x == null ? "no timing" : c.parsed.x.toFixed(2) + "x"}}}, scales: {x: {suggestedMin: 0, suggestedMax: 1.2}}}});
+  draw("c_bpass", {type: "bar", data: {labels: cats, datasets: [
+    {label: "pass", data: cats.map(c => T.filter(t => t.category === c && t.status === "pass").length), backgroundColor: css("--ok")},
+    {label: "fail", data: cats.map(c => T.filter(t => t.category === c && t.status !== "pass").length), backgroundColor: css("--bad")}]},
+    options: {scales: {x: {stacked: true}, y: {stacked: true, ticks: {precision: 0}}}}});
+
+  const cl = T.filter(t => t.category === "classification");
+  tableFill($("t_class"), [{k: "id", h: "ID"}, {k: "name", h: "Test"}, {k: "expected", h: "Expected"}, {k: "selected", h: "Selected"},
+    {k: "status", h: "Result", f: v => `<span class="${v === "pass" ? "pass" : "fail"}">${v}</span>`}], cl, false);
+}
+
+init();
+</script>
+</body>
+</html>
