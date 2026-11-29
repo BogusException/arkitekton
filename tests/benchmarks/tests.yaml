@@ -1,0 +1,702 @@
+# architekton benchmark test suite
+#
+# This file is the single source of truth for every benchmark test.
+# run_benchmarks.py reads it. The --mode switch (architekton | plain)
+# controls how each test executes; the prompts and parameters never change.
+#
+# Adding a test: append a new entry under the correct category.
+# Removing a test: delete its entry. No other file needs updating.
+#
+# Fields common to all tests:
+#   id          unique test identifier (used in filenames and --test filter)
+#   name        short human label
+#   description what the test measures and why it is interesting
+#   category    which category group this belongs to (must match categories[*].id)
+#   cost_note   rough cost estimate to help users decide what to run
+#
+# Fields for 'classify' mode tests (category: classification):
+#   prompt      the prompt fed to the classifier
+#   expected    model family architekton should select: haiku | sonnet | opus
+#
+# Fields for 'job' mode tests (all other categories):
+#   job         the job description passed to 'architekton run' or plain claude
+#   workdir     working directory for the job (relative to repo root)
+#   architekton_flags   extra flags for 'architekton run' (list of strings)
+#   plain_flags         extra flags for the plain-claude fallback (list of strings)
+
+categories:
+
+  - id: classification
+    name: "Model classification"
+    description: >
+      Verifies architekton selects the right model family for a prompt without
+      running a full session. Fast and free -- no Claude API calls are made.
+      These tests catch regressions in the classifier.
+
+  - id: single_session
+    name: "Single session"
+    description: >
+      Runs the job as a single Claude session. With architekton, the wrapper
+      picks the model; without architekton, the job goes to whichever model
+      is configured globally. Good for seeing whether automatic model selection
+      matches what you would have chosen manually.
+
+  - id: parallel_jobs
+    name: "Parallel jobs"
+    description: >
+      The main feature. architekton decomposes the job, dispatches parallel
+      worker sessions, and collects results. These tests vary worker count and
+      model tier. Without architekton, the same job runs as a single session so
+      you can compare wall-clock time and cost directly.
+
+  - id: thinking_levels
+    name: "Thinking level comparison"
+    description: >
+      Runs the same parallel job four times with different thinking effort levels
+      (low, med, high, ext). Measures whether higher thinking produces better
+      output and at what cost premium. Helps answer whether flattening all models
+      to 'high' thinking is worth the extra spend.
+
+  - id: cost_comparison
+    name: "Cost comparison"
+    description: >
+      Head-to-head: architekton auto config vs plain claude on tasks of different
+      sizes. The cost journal records tokens and model for each session. Run with
+      --mode both to see both sides in a single report.
+
+  - id: prose_generation
+    name: "Prose generation"
+    description: >
+      Parallel prose tasks: documentation, explanations, and summaries. These
+      tests show the quality and speed difference between model tiers for
+      writing-heavy work, and whether parallel decomposition beats one large
+      session. Each test writes one output file per source file so results are
+      easy to compare side by side.
+
+  - id: math_computation
+    name: "Math and computation"
+    description: >
+      Tasks requiring algorithmic reasoning: complexity analysis, test generation,
+      and performance profiling. These tests show when model tier matters for
+      analytical accuracy, and where haiku is good enough to save cost. All tests
+      run with --mode both for direct comparison.
+
+  - id: filesystem_mapping
+    name: "Filesystem mapping"
+    description: >
+      Whole-codebase tasks that require reading every file and building a coherent
+      model of the project. These stress context window size and cross-file
+      reasoning. Unlike parallel jobs, some filesystem tasks intentionally cannot
+      be decomposed -- plain claude in one session may actually win. The results
+      make that visible.
+
+
+tests:
+
+  # ── Classification ──────────────────────────────────────────────────────────
+
+  - id: C01
+    category: classification
+    name: "Simple file rename task"
+    description: >
+      A routine mechanical task (rename files, no reasoning required). architekton
+      should classify this as haiku-tier work.
+    prompt: "Rename all .txt files in the current directory to use lowercase names."
+    expected: haiku
+    cost_note: "Free (no session started)"
+
+  - id: C02
+    category: classification
+    name: "Code review task"
+    description: >
+      A moderate analysis task. architekton should classify this as sonnet-tier
+      work -- it needs comprehension and judgment but not deep reasoning.
+    prompt: "Review the Python files in this project for style issues and suggest improvements."
+    expected: sonnet
+    cost_note: "Free (no session started)"
+
+  - id: C03
+    category: classification
+    name: "Architectural design task"
+    description: >
+      A complex design task requiring deep reasoning. architekton should classify
+      this as opus-tier work.
+    prompt: >
+      Design a fault-tolerant distributed caching layer for a high-traffic API.
+      Consider consistency models, eviction strategies, and failure modes.
+      Produce a detailed architecture document with trade-off analysis.
+    expected: opus
+    cost_note: "Free (no session started)"
+
+  - id: C04
+    category: classification
+    name: "Data analysis task"
+    description: >
+      Statistical analysis and interpretation. architekton should classify this
+      as sonnet-tier work.
+    prompt: >
+      Analyze the sales data in data.csv. Identify trends, outliers, and seasonal
+      patterns. Summarize your findings in a report with charts.
+    expected: sonnet
+    cost_note: "Free (no session started)"
+
+
+  # ── Single session ───────────────────────────────────────────────────────────
+
+  - id: S01
+    category: single_session
+    name: "List and describe files"
+    description: >
+      A simple inventory task. architekton should use haiku. Good baseline for
+      comparing against parallel jobs that do the same work.
+    job: >
+      List every Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a one-sentence description of each file's purpose.
+      Output the list to stdout.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "< $0.01"
+
+  - id: S02
+    category: single_session
+    name: "Code review of small project"
+    description: >
+      A moderate analysis task across the sample project. architekton should
+      use sonnet. Measures whether auto selection matches the complexity.
+    job: >
+      Review the Python files in tests/benchmarks/sample_jobs/small_project/.
+      For each file, identify: (1) what it does, (2) any bugs or edge cases
+      not handled, (3) one concrete improvement suggestion. Write your findings
+      to tests/benchmarks/results/S02_review.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.01-0.05"
+
+  - id: S03
+    category: single_session
+    name: "Design extension for small project"
+    description: >
+      A design task requiring reasoning about the existing code. architekton
+      should use opus or sonnet. Measures classification at the moderate/hard
+      boundary.
+    job: >
+      Study the architecture of tests/benchmarks/sample_jobs/small_project/.
+      Design a new 'scheduler.py' module that would run the full pipeline
+      (load -> transform -> validate -> report) on a schedule. Include:
+      error handling, retry logic, and logging. Write the design to
+      tests/benchmarks/results/S03_scheduler_design.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.02-0.10"
+
+
+  # ── Parallel jobs ────────────────────────────────────────────────────────────
+
+  - id: P01
+    category: parallel_jobs
+    name: "Parallel file summaries (auto config)"
+    description: >
+      The core parallel test. architekton decomposes 'summarize each file' into
+      one task per file, runs them in parallel with haiku workers, and collects
+      results. Without architekton, the same job runs in a single session.
+      Compare: wall-clock time, model used, and output quality.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/P01_{filename}.txt where {filename} is the
+      Python file's basename without the .py extension.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.02-0.08 (architekton) | $0.05-0.15 (plain)"
+
+  - id: P02
+    category: parallel_jobs
+    name: "Parallel file summaries (2 workers, haiku)"
+    description: >
+      Same job as P01 but workers are capped at 2 and explicitly set to haiku.
+      Tests how constrained parallelism affects wall-clock time vs P01's default
+      of 4 workers.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/P02_{filename}.txt where {filename} is the
+      Python file's basename without the .py extension.
+    workdir: "."
+    architekton_flags: ["--max-parallel", "2", "--worker-model", "haiku"]
+    plain_flags: []
+    cost_note: "$0.02-0.08"
+
+  - id: P03
+    category: parallel_jobs
+    name: "Parallel file summaries (sonnet workers)"
+    description: >
+      Same job as P01 but workers are upgraded to sonnet. Tests whether
+      higher-quality workers produce measurably better summaries and what the
+      cost premium is.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/P03_{filename}.txt where {filename} is the
+      Python file's basename without the .py extension.
+    workdir: "."
+    architekton_flags: ["--worker-model", "sonnet"]
+    plain_flags: []
+    cost_note: "$0.08-0.25"
+
+  - id: P04
+    category: parallel_jobs
+    name: "Parallel file summaries (opus orchestrator, haiku workers)"
+    description: >
+      Explicit orchestrator=opus, workers=haiku. This is the default architekton
+      config. Run it explicitly to verify the defaults and as the reference
+      point for other P-category comparisons.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/P04_{filename}.txt where {filename} is the
+      Python file's basename without the .py extension.
+    workdir: "."
+    architekton_flags: ["--orchestrator-model", "opus", "--worker-model", "haiku"]
+    plain_flags: []
+    cost_note: "$0.03-0.10"
+
+  - id: P05
+    category: parallel_jobs
+    name: "Parallel code review (quality-sensitive task)"
+    description: >
+      A more demanding parallel job where output quality matters more. Tests
+      whether architekton's model selection produces acceptable quality, and
+      whether the user would see a real difference by running manually with
+      a heavier model.
+    job: >
+      Perform a thorough code review of each Python file in
+      tests/benchmarks/sample_jobs/small_project/. For each file: identify
+      bugs, edge cases not handled, security concerns, performance issues,
+      and suggest a rewritten version of any function that has a problem.
+      Write findings to tests/benchmarks/results/P05_{filename}_review.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.05-0.20 (architekton) | $0.10-0.40 (plain)"
+
+
+  # ── Thinking levels ──────────────────────────────────────────────────────────
+  #
+  # All four tests use the same job. Run them in sequence to compare output
+  # quality and cost across thinking effort levels. Best run with --mode architekton.
+
+  - id: T01
+    category: thinking_levels
+    name: "Thinking=low (haiku baseline)"
+    description: >
+      The cheapest configuration: haiku workers, low thinking. Use this as the
+      floor. Output quality here is the minimum; cost here is the minimum.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/T01_{filename}.txt.
+    workdir: "."
+    architekton_flags: ["--worker-model", "haiku", "--thinking", "low"]
+    plain_flags: []
+    cost_note: "< $0.03"
+
+  - id: T02
+    category: thinking_levels
+    name: "Thinking=med (sonnet default)"
+    description: >
+      Medium thinking with sonnet workers. The architekton default for
+      sonnet-tier tasks. Good quality at moderate cost.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/T02_{filename}.txt.
+    workdir: "."
+    architekton_flags: ["--worker-model", "sonnet", "--thinking", "med"]
+    plain_flags: []
+    cost_note: "$0.05-0.15"
+
+  - id: T03
+    category: thinking_levels
+    name: "Thinking=high (opus default)"
+    description: >
+      High thinking. This is the opus default. Run with haiku workers to test
+      whether bumping thinking to 'high' on cheap models produces opus-quality
+      output at haiku prices -- or just burns tokens without benefit.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/T03_{filename}.txt.
+    workdir: "."
+    architekton_flags: ["--worker-model", "haiku", "--thinking", "high"]
+    plain_flags: []
+    cost_note: "$0.04-0.12"
+
+  - id: T04
+    category: thinking_levels
+    name: "Thinking=ext (maximum effort)"
+    description: >
+      Extended thinking. Maximum reasoning budget. Use sparingly -- this is
+      expensive. Included to show the ceiling and help users decide whether
+      ext thinking pays off on routine tasks.
+    job: >
+      Review each Python file in tests/benchmarks/sample_jobs/small_project/
+      and write a detailed summary (purpose, key functions, design choices,
+      any risks or missing error handling) for each one. Save each summary
+      to tests/benchmarks/results/T04_{filename}.txt.
+    workdir: "."
+    architekton_flags: ["--worker-model", "sonnet", "--thinking", "ext"]
+    plain_flags: []
+    cost_note: "$0.15-0.50 (use sparingly)"
+
+
+  # ── Cost comparison ──────────────────────────────────────────────────────────
+  #
+  # These tests are designed to run with --mode both. The runner executes each
+  # test twice (architekton, then plain) and writes a side-by-side report.
+
+  - id: X01
+    category: cost_comparison
+    name: "Small task: with vs without architekton"
+    description: >
+      A simple task that architekton should handle with haiku. Without
+      architekton, it runs as a single session on whatever model is configured.
+      Directly shows cost savings for routine work.
+    job: >
+      List every function defined in each Python file in
+      tests/benchmarks/sample_jobs/small_project/ and write a one-line
+      description of what each function does. Output to
+      tests/benchmarks/results/X01_functions.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.01-0.03 (architekton) | $0.03-0.10 (plain)"
+
+  - id: X02
+    category: cost_comparison
+    name: "Medium task: with vs without architekton"
+    description: >
+      A moderate code review task. architekton should select sonnet. Without
+      architekton, the job runs on the globally configured model in one session.
+      Shows cost/quality trade-off at the mid tier.
+    job: >
+      Perform a code review of all Python files in
+      tests/benchmarks/sample_jobs/small_project/. For each file write a
+      short review covering: what it does well, what could break, and one
+      improvement suggestion. Write all reviews to
+      tests/benchmarks/results/X02_code_review.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.02-0.08 (architekton) | $0.05-0.20 (plain)"
+
+  - id: X03
+    category: cost_comparison
+    name: "Large parallel task: with vs without architekton"
+    description: >
+      The most expensive test -- included to show the value of parallelism on
+      larger jobs. architekton splits the work across workers; without
+      architekton, everything serializes into one long session. Wall-clock
+      time difference should be dramatic.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/:
+      (1) write a full docstring for every function that lacks one,
+      (2) add type annotations to every function signature,
+      (3) write a unit test file for it.
+      Save results to tests/benchmarks/results/X03_{filename}_annotated.py
+      and tests/benchmarks/results/X03_test_{filename}.py.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.10-0.40 (architekton) | $0.25-1.00 (plain)"
+
+
+  # ── Additional classification ────────────────────────────────────────────────
+  #
+  # C05-C10 extend coverage to new signal types and known edge cases.
+  # All are free (no session started).
+
+  - id: C05
+    category: classification
+    name: "Show files (light signal)"
+    description: >
+      Minimal task with a light signal ('show me'). Should score well below the
+      haiku threshold. Tests that the light-signal penalty fires correctly on a
+      short, mechanical request.
+    prompt: "Show me the Python files in this directory."
+    expected: haiku
+    cost_note: "Free (no session started)"
+
+  - id: C06
+    category: classification
+    name: "Security exploit analysis (two heavy signals)"
+    description: >
+      Prompt containing both 'security' and 'exploit' -- two distinct heavy
+      signals. Should push clearly into opus territory. Tests that multiple
+      heavy hits accumulate correctly.
+    prompt: >
+      Security vulnerability: analyze this login function and identify all
+      exploit paths an attacker could use to bypass authentication.
+    expected: opus
+    cost_note: "Free (no session started)"
+
+  - id: C07
+    category: classification
+    name: "Simple factual question (what is + light signal)"
+    description: >
+      Short factual question using 'what is' (a light signal). Should score
+      at haiku. Tests that 'what is' fires correctly and the combined short-prompt
+      + light-signal path produces the expected result.
+    prompt: "What is a Python decorator and when would you use one?"
+    expected: haiku
+    cost_note: "Free (no session started)"
+
+  - id: C08
+    category: classification
+    name: "API documentation review (review signal, no length penalty)"
+    description: >
+      Contains 'review' (one heavy signal). Short enough that without the fix
+      from Nov 27, the length penalty would drag it to haiku. Tests that the
+      signal correctly suppresses the short-prompt penalty and lands at sonnet.
+    prompt: >
+      Review the existing data loading module and write a comprehensive user
+      guide section explaining each function, expected input formats, common
+      error scenarios, and practical code examples for the three most common
+      use cases.
+    expected: sonnet
+    cost_note: "Free (no session started)"
+
+  - id: C09
+    category: classification
+    name: "Refactor and restructure (two heavy signals)"
+    description: >
+      Contains both 'refactor' and 'restructure'. Two heavy signals should
+      push this to opus. Tests cumulative heavy-signal scoring on a naturally
+      phrased engineering request.
+    prompt: >
+      Refactor the data pipeline to use async/await throughout and restructure
+      the error handling to be centralized in a single error manager class.
+    expected: opus
+    cost_note: "Free (no session started)"
+
+  - id: C10
+    category: classification
+    name: "Debug, investigate, root cause (three heavy signals)"
+    description: >
+      Contains 'debug', 'investigate', and 'root cause' -- three heavy signals.
+      Should score near the top of the opus range. Tests signal saturation and
+      confirms the ceiling behavior is correct.
+    prompt: >
+      Debug this error: AttributeError 'NoneType' has no attribute 'get' in
+      the transform function. Investigate the root cause and explain why the
+      input data is arriving as None.
+    expected: opus
+    cost_note: "Free (no session started)"
+
+
+  # ── Prose generation ─────────────────────────────────────────────────────────
+  #
+  # Writing-heavy parallel jobs. Run with --mode both to compare architekton
+  # (parallel haiku/sonnet workers) against plain claude (one serial session).
+
+  - id: G01
+    category: prose_generation
+    name: "Parallel docstrings (auto config)"
+    description: >
+      architekton decomposes the job into one task per file and writes Google-style
+      docstrings for every function and class. Plain mode does the same work in a
+      single session. Measures time and quality when the task decomposes cleanly.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      write complete Google-style docstrings for every function and class that
+      currently lacks one. Write the fully documented version of each file to
+      tests/benchmarks/results/G01_{filename}_documented.py where {filename}
+      is the basename without .py.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.03-0.10 (architekton) | $0.05-0.15 (plain)"
+
+  - id: G02
+    category: prose_generation
+    name: "Parallel plain-English module explanations"
+    description: >
+      Each module explained in plain English: what it does, who uses it, when.
+      Classic parallel decomposition -- five independent tasks with no shared
+      state. architekton should finish in one worker-round; plain claude
+      reads all five files sequentially. Output quality should be identical.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      write a plain-English explanation (3-5 paragraphs) covering: what the
+      module does, who would use it, when you would use it instead of something
+      else, and any gotchas a new developer should know. Write each explanation
+      to tests/benchmarks/results/G02_{filename}_explained.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.02-0.08 (architekton) | $0.04-0.12 (plain)"
+
+  - id: G03
+    category: prose_generation
+    name: "Parallel architecture docs per module"
+    description: >
+      A heavier prose task requiring real code comprehension per file: design
+      patterns used, data flow, dependencies, extension points. architekton
+      uses sonnet workers (auto-selected for this complexity). Tests whether
+      parallelism still wins when workers need to do serious analysis per file.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      write an architecture overview document covering: design patterns in use,
+      data flow through the module, external dependencies, and how a developer
+      would extend or replace it. Write each to
+      tests/benchmarks/results/G03_{filename}_arch.md.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.05-0.15 (architekton) | $0.08-0.25 (plain)"
+
+
+  # ── Math and computation ─────────────────────────────────────────────────────
+  #
+  # Analytical tasks where model tier affects accuracy, not just fluency.
+  # Run with --mode both.
+
+  - id: M01
+    category: math_computation
+    name: "Parallel Big-O complexity analysis"
+    description: >
+      For each file, analyse every function's time and space complexity using
+      Big-O notation with reasoning. architekton dispatches one analysis per
+      file in parallel. This tests whether haiku can reason correctly about
+      algorithm complexity, or whether the wrong tier produces wrong answers.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      analyse every function: determine its time complexity, space complexity,
+      and explain your reasoning step by step. Flag any O(n^2) or worse cases
+      and suggest a more efficient alternative. Write results to
+      tests/benchmarks/results/M01_{filename}_complexity.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.03-0.10 (architekton) | $0.05-0.15 (plain)"
+
+  - id: M02
+    category: math_computation
+    name: "Parallel unit test generation"
+    description: >
+      Generate a pytest test file for each module. Requires understanding inputs,
+      outputs, edge cases, and error paths -- analytical work, not rote writing.
+      Compare architekton parallel output against plain claude's single pass for
+      both coverage and correctness.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      generate a complete pytest test file. Cover: normal cases, boundary
+      conditions, type errors, and any exception paths visible in the code.
+      Each test function must have a docstring explaining what it verifies.
+      Write each test file to tests/benchmarks/results/M02_test_{filename}.py.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.04-0.12 (architekton) | $0.06-0.20 (plain)"
+
+  - id: M03
+    category: math_computation
+    name: "Parallel performance bottleneck analysis"
+    description: >
+      Profile each file for performance: identify bottlenecks, estimate the
+      improvement from each suggested fix, and rank by impact. This requires
+      reasoning about runtime behavior -- not just reading code. Expensive
+      analysis tasks like this are where model tier selection has measurable
+      output quality impact.
+    job: >
+      For each Python file in tests/benchmarks/sample_jobs/small_project/,
+      identify all performance bottlenecks: N+1 patterns, unnecessary copies,
+      unneeded re-computation, and I/O blocking calls. For each bottleneck,
+      suggest a concrete fix and estimate the improvement as a multiplier
+      (e.g. 3x faster). Rank findings by impact. Write to
+      tests/benchmarks/results/M03_{filename}_perf.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.04-0.15 (architekton) | $0.06-0.20 (plain)"
+
+
+  # ── Filesystem mapping ───────────────────────────────────────────────────────
+  #
+  # Whole-codebase tasks. Some decompose well (run faster with architekton);
+  # others need global context and may run better in a single session.
+  # Run with --mode both and read the results carefully -- plain may win on F01.
+
+  - id: F01
+    category: filesystem_mapping
+    name: "Cross-module dependency map (whole-codebase task)"
+    description: >
+      Build a complete dependency graph for the sample project: who imports whom,
+      what data crosses module boundaries, and whether any circular dependencies
+      exist. This task CANNOT be cleanly parallelized -- it needs all files in
+      context simultaneously. Plain claude in one session may outperform
+      architekton here, and the results will show it. Included specifically to
+      demonstrate architekton's limits, not just its strengths.
+    job: >
+      Map all imports and dependencies across every Python file in
+      tests/benchmarks/sample_jobs/small_project/. Build a dependency graph
+      showing which modules depend on which. Identify any circular imports,
+      missing imports, or unused imports. Write the full dependency map to
+      tests/benchmarks/results/F01_dependency_map.txt with a diagram in
+      ASCII art and a written summary of the dependency structure.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.03-0.10 (architekton) | $0.02-0.08 (plain)"
+
+  - id: F02
+    category: filesystem_mapping
+    name: "Cross-file function call graph"
+    description: >
+      Trace every function call that crosses a module boundary. For each call,
+      record the caller, callee, what data is passed, and what is returned.
+      Partial parallelism is possible (analyse each file's outbound calls
+      independently) but the final assembly step requires global context.
+      Tests whether architekton's orchestrator handles mixed decomposable/
+      non-decomposable work gracefully.
+    job: >
+      Trace every function call that crosses a module boundary in
+      tests/benchmarks/sample_jobs/small_project/. For each cross-module call:
+      name the caller module and function, the callee module and function, what
+      arguments are passed, and what is returned. Identify any call chains
+      longer than two hops. Write the complete call graph to
+      tests/benchmarks/results/F02_call_graph.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.03-0.10 (architekton) | $0.03-0.10 (plain)"
+
+  - id: F03
+    category: filesystem_mapping
+    name: "Dead code and unused symbol detection"
+    description: >
+      Find all unused imports, unreferenced functions, unused variables, and
+      unreachable code paths across the entire project. This is a whole-codebase
+      scan -- each file's 'used' symbols depend on what every other file
+      references. Exercises both context window size and cross-file reasoning.
+    job: >
+      Scan all Python files in tests/benchmarks/sample_jobs/small_project/ for
+      dead code: unused imports, functions defined but never called from anywhere
+      in the project, variables assigned but never read, and unreachable code
+      paths. Produce a consolidated report sorted by severity (definitely dead,
+      probably dead, check manually). Write to
+      tests/benchmarks/results/F03_dead_code.txt.
+    workdir: "."
+    architekton_flags: []
+    plain_flags: []
+    cost_note: "$0.03-0.10 (architekton) | $0.03-0.10 (plain)"
