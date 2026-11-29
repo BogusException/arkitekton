@@ -1,0 +1,11 @@
+{
+  "name": "arkitekton",
+  "owner": { "name": "arkitekton" },
+  "plugins": [
+    {
+      "name": "arkitekton-warn",
+      "description": "Warns when prompt complexity doesn't match the current model tier.",
+      "source": "./arkitekton-warn"
+    }
+  ]
+}
