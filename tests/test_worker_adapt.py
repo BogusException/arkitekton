@@ -1,0 +1,36 @@
+import unittest
+
+from architekton import advisor, config, runner
+
+EASY = "Fix the typo in the README."
+HARD = ("Design a distributed lock manager with fencing tokens. Prove its safety under network "
+        "partitions and clock skew, refactor the architecture across all modules, and write a threat "
+        "model and a migration plan.")
+
+
+def task(id, prompt, model):
+    return runner.Task(id=id, title=id, prompt=prompt, model=model, depends_on=[], thinking="", timeout=60.0)
+
+
+class WorkerAdaptTest(unittest.TestCase):
+    def test_a_hard_task_on_haiku_moves_up(self):
+        tasks = [task("1", HARD, "haiku")]
+        notes, scores = advisor.assess_workers(tasks, config.load())
+        self.assertNotEqual(tasks[0].model, "haiku")
+        self.assertEqual(len(notes), 1)
+        self.assertIn("1", scores)
+        self.assertIn("UP", notes[0])
+
+    def test_an_easy_task_stays_on_haiku(self):
+        tasks = [task("1", EASY, "haiku")]
+        self.assertEqual(advisor.assess_workers(tasks, config.load())[0], [])
+        self.assertEqual(tasks[0].model, "haiku")
+
+    def test_a_model_is_never_lowered(self):
+        tasks = [task("1", EASY, "opus")]
+        advisor.assess_workers(tasks, config.load())
+        self.assertEqual(tasks[0].model, "opus")
+
+
+if __name__ == "__main__":
+    unittest.main()
