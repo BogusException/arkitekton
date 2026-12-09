@@ -1,0 +1,85 @@
+{
+  "enabled": true,
+  "mode": "auto",
+  "backup_keep": 10,
+  "models": {
+    "haiku": "haiku",
+    "sonnet": "sonnet",
+    "opus": "opus",
+    "fable": "fable",
+    "mythos": "mythos"
+  },
+  "thresholds": {
+    "light": 0.3,
+    "heavy": 0.65
+  },
+  "pricing": {
+    "mythos": {
+      "input_per_1m": 8.0,
+      "output_per_1m": 40.0
+    },
+    "fable": {
+      "input_per_1m": 8.0,
+      "output_per_1m": 40.0
+    },
+    "opus": {
+      "input_per_1m": 4.0,
+      "output_per_1m": 20.0
+    },
+    "sonnet": {
+      "input_per_1m": 2.0,
+      "output_per_1m": 10.0
+    },
+    "haiku": {
+      "input_per_1m": 0.1,
+      "output_per_1m": 0.5
+    }
+  },
+  "job": {
+    "orchestrator_model": "fable",
+    "orchestrator_adapt": true,
+    "lean_context": true,
+    "worker_adapt": true,
+    "worker_promote_above": 0.60,
+    "worker_model": "haiku",
+    "max_parallel": 4,
+    "worker_timeout": 300,
+    "worker_max_turns": 20,
+    "worker_allowed_tools": ["Bash(git status)", "Bash(git status *)", "Bash(git log *)", "Bash(git diff *)", "Bash(git show *)", "Bash(git branch)", "Bash(git branch --show-current)", "Bash(git remote)", "Bash(git remote -v)", "Bash(git rev-parse *)", "Bash(ls)", "Bash(ls *)", "Bash(grep *)", "Bash(wc *)"],
+    "write_mode": false,
+    "test_command": "",
+    "lint_commands": [],
+    "write_timeout": 1800,
+    "write_max_turns": 60,
+    "orchestrator_preamble": "",
+    "thinking_map": {
+      "haiku": "low",
+      "sonnet": "med",
+      "opus": "high",
+      "fable": "ext",
+      "mythos": "ext"
+    },
+    "worker_thinking": ""
+  },
+  "savings": {
+    "report": "turn",
+    "baseline_model": ""
+  },
+  "tui": {
+    "color": true,
+    "status_waiting": "dim",
+    "status_running": "cyan",
+    "status_complete": "green",
+    "status_error": "red",
+    "status_skipped": "yellow",
+    "model_haiku": "green",
+    "model_sonnet": "cyan",
+    "model_opus": "red",
+    "model_fable": "magenta",
+    "model_mythos": "magenta",
+    "model_other": "",
+    "separator": "dim",
+    "row_bg": "",
+    "show_orchestrator": true
+  }
+}
