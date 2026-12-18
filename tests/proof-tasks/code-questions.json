@@ -1,0 +1,8 @@
+[
+  {"id": "Q1", "prompt": "In src/arkitekton/journal.py, which function prices a transcript's tokens for a session? Reply with only the function name.", "expect": "\\b_price_transcript\\b"},
+  {"id": "Q2", "prompt": "In src/arkitekton/advisor.py, what is the default value of the --cheap option of the proof command? Reply with only the value.", "expect": "\\bhaiku\\b"},
+  {"id": "Q3", "prompt": "In src/arkitekton/config.py, which key under \"savings\" holds the baseline model? Reply with only the key name.", "expect": "\\bbaseline_model\\b"},
+  {"id": "Q4", "prompt": "In src/arkitekton/doctor.py, which function checks that the hooks are registered? Reply with only the function name.", "expect": "\\bcheck_hooks\\b"},
+  {"id": "Q5", "prompt": "Which file under src/arkitekton/hooks/ is installed as the claude wrapper? Reply with only the file name.", "expect": "claude-wrapper\\.sh"},
+  {"id": "Q6", "prompt": "In src/arkitekton/journal.py, a 1-hour cache write costs how many times the input rate? Reply with only the number.", "expect": "(?<![\\w.])2(\\.0)?(?![\\w.])"}
+]

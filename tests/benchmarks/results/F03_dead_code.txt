@@ -1,0 +1,105 @@
+F03 DEAD CODE REPORT: tests/benchmarks/sample_jobs/small_project/
+==================================================================
+
+Scope: cli.py, data_loader.py, reporter.py, transformer.py, validator.py (317 lines).
+Method: manual read of every file plus an AST pass that counted loads of each def/class
+name across the project. Line numbers are per file. "Called from anywhere" means called
+from another file in small_project or from the file itself. Test files under
+tests/benchmarks/results/ import this project but are outside the scope and were not
+counted as callers.
+
+SUMMARY
+-------
+Definitely dead   : 0
+Probably dead     : 3 items
+Check manually    : 5 items
+Unused imports    : 0 (all 16 import statements are used)
+Unused variables  : 0 (every local and module-level assignment is read)
+Unreachable code  : 0
+
+The project is small and clean. Nothing can be deleted with zero risk.
+
+1. DEFINITELY DEAD
+------------------
+None.
+
+2. PROBABLY DEAD
+----------------
+2.1  validator.py:52   RecordResult.failures = field(default_factory=list)
+     The only construction site is validator.py:81-85, and it always passes failures=
+     explicitly. The default is never used by any code in the project.
+     Risk: it is part of the dataclass constructor signature. Removing it makes the
+     argument required for outside callers.
+
+2.2  validator.py:60   ValidationReport.results = field(default_factory=list)
+     The only construction site is validator.py:88-93, and it always passes results=
+     explicitly. Same reasoning and same risk as 2.1.
+     If both defaults go, the "field" import on validator.py:7 becomes unused. Keep
+     "dataclass".
+
+2.3  reporter.py:59    print(content, file=sys.stdout)
+     file=sys.stdout is the default for print(), so the argument does nothing. It is the
+     only use of "sys" in reporter.py, so "import sys" (reporter.py:7) exists only to
+     support this redundant argument. Both can go together. Not dead logic, but dead
+     weight. One catch: if a test replaces sys.stdout with capsys, plain print() still
+     picks up the replacement, so behavior is unchanged.
+
+3. CHECK MANUALLY
+-----------------
+3.1  transformer.py:23, 34, 40   normalize_value, strip_whitespace, add_flag
+     validator.py:25, 32, 42     has_id, value_non_negative, name_not_empty
+     No code references these six names directly (AST load count is 0 for each). A
+     static tool such as vulture will flag them. They are live: each is registered by a
+     decorator (transformer.py:22/33/39, validator.py:24/31/41) and all six are named in
+     cli.py:16-17 (DEFAULT_STEPS, DEFAULT_RULES), so they run on every default CLI call.
+     Do not delete. Treat as a false positive.
+
+3.2  data_loader.py:15, 29   load_csv, load_json
+     reporter.py:31, 35       to_text, to_json
+     Each has exactly one caller, and that caller is in the same file (load at
+     data_loader.py:38-45, write at reporter.py:55). Nothing outside the file uses them.
+     They are public names, so they may be intended API. Keep unless the project wants
+     to make them private (_load_csv, and so on).
+
+3.3  validator.py:69   active_rules = rules or list(_RULES)
+     The "or list(_RULES)" fallback is not dead. cli.py passes args.rules, which is a
+     list. However, "--rules" with no values gives [], and [] is falsy, so the CLI then
+     runs all registered rules instead of none. The rules=None default is never used by
+     cli.py. Check whether "run all rules on empty list" is intended. This is a
+     behavior question, not a deletion candidate.
+
+3.4  transformer.py:43   float(out.get("value", 0)) in add_flag
+     No dead code here. It is noted because add_flag raises ValueError on a non-numeric
+     value unless normalize_value ran first. The try/except in normalize_value
+     (transformer.py:27-30) is only protective if step order is correct. Both exception
+     branches (TypeError for None, ValueError for text) are reachable from JSON input.
+
+3.5  cli.py:59   except (ValueError, FileNotFoundError)
+     Both exception types are reachable (ValueError from data_loader.py:25, 36, 45,
+     transformer.py:51, validator.py:72; FileNotFoundError from open() at
+     data_loader.py:18, 31). Other OSError types (PermissionError, IsADirectoryError) are
+     not caught and would show a traceback. Not dead code. Listed so nobody trims the
+     tuple by mistake.
+
+4. CHECKED AND CLEAN
+--------------------
+Imports (all used):
+  cli.py          argparse, sys, load, apply, validate, write
+  data_loader.py  csv, json, Path
+  reporter.py     json, sys, Path, ValidationReport (used in annotations only,
+                  reporter.py:13, 31, 35, 53)
+  transformer.py  Callable
+  validator.py    dataclass, field, Callable
+
+Functions and classes (all reachable from cli.main):
+  main -> load -> load_csv / load_json
+       -> apply -> registered transformations
+       -> validate -> registered rules, RecordResult, ValidationReport
+       -> write -> to_json / to_text -> _text_lines
+  register (transformer.py:14) and rule (validator.py:16) are used as decorators.
+  RuleFunc (validator.py:11) and REQUIRED_COLUMNS (data_loader.py:12) are used.
+  ValidationReport.ok (validator.py:63) is read by cli.py:58 and reporter.py:20, 25.
+
+Unreachable code: none. Every raise, return, and except branch can be hit with some
+input. sys.exit() inside the try block at cli.py:58 raises SystemExit, which the except
+clause does not catch, so the exit code is preserved.

@@ -1,0 +1,31 @@
+Purpose
+
+reporter.py is the last pipeline stage. It turns a ValidationReport (defined in validator.py, imported on line 10) into text or JSON and sends it to a file or to stdout.
+
+Key functions
+
+- _text_lines(report) (lines 13-28): builds a list of lines. It has a "Validation PASSED/FAILED" header and the Total, Passed and Failed counts. If the report did not pass, it adds a blank line, a "Failures:" heading, and for each failed record the record id and one "- message" line per failure.
+- to_text(report) (lines 31-32): joins the lines with newlines.
+- to_json(report) (lines 35-50): builds a dict with keys passed, total, pass_count, fail_count and a records list (id, passed, failures for every record, passing ones included). Returns json.dumps(..., indent=2).
+- write(report, fmt="text", dest=None) (lines 53-59): chooses to_json when fmt == "json", otherwise to_text. If dest is truthy it calls Path(dest).write_text(content). Otherwise it prints to sys.stdout.
+
+Design choices
+
+- Line building is separate from joining (_text_lines vs to_text), so the text layout can be tested or reused without string handling.
+- Text output lists failures only. JSON output lists all records. Text stays short for humans and JSON stays complete for tools.
+- JSON key names differ from the dataclass names (passed is the overall boolean, pass_count and fail_count are the counts). This avoids a clash between the boolean and the integer.
+- Only one function does I/O (write). The formatters are pure.
+- ValidationReport is imported only for type hints, which keeps the dependency direction one-way (reporter depends on validator, not the reverse).
+- Any fmt value other than "json" falls back to text, which is lenient but silent.
+
+Risks and missing error handling
+
+1. No error handling around the file write (line 57). A missing parent directory, a read-only location or a full disk raises an OSError. cli.py catches only ValueError and FileNotFoundError, so PermissionError and similar errors end as a traceback after the whole pipeline has run.
+2. write_text is called without encoding (line 57). Non-ASCII record ids or messages may fail or be written in a platform-specific encoding. For JSON, json.dumps uses ensure_ascii=True by default, so that path is safe, but the text path is not.
+3. The file is overwritten without warning, and the write is not atomic. A crash mid-write leaves a partial report.
+4. Trailing newline differs between modes. print() adds a newline on stdout. write_text() adds none, so the file has no final newline.
+5. An unknown fmt is accepted and treated as text (line 55). It works today only because argparse restricts the choices in cli.py. A direct caller with a typo such as "jsno" gets text output with no error.
+6. Failure lists are unbounded. A large input with many failing records produces one very large string held fully in memory before output.
+7. Duplicate or empty record ids make the failure listing ambiguous, because failures are keyed only by id. Records with no id show as "(no id)" or "None", depending on the value.
+8. An empty report (total 0) prints "PASSED" with zero counts, which may hide an empty input.
+9. If dest is the empty string, "if dest:" treats it as stdout. That is probably fine, but it is implicit.

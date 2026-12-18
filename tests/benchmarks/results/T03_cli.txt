@@ -1,0 +1,35 @@
+File: tests/benchmarks/sample_jobs/small_project/cli.py (65 lines)
+
+Purpose
+
+cli.py is the command-line entry point of the pipeline. It takes a data file path and runs four stages in order: load (data_loader), transform (transformer), validate (validator), report (reporter). It maps the outcome to a process exit code: 0 when every record passes, 1 when at least one record fails validation, 2 for input errors.
+
+Key functions
+
+main() (lines 20-61) is the only function.
+- Lines 21-51 build the argparse parser. Positional "file"; options --steps, --rules (both nargs="*"), --format (text or json, default text), --output (file path, default stdout).
+- Lines 53-58 run the pipeline: load(args.file), apply(records, args.steps), validate(records, args.rules), write(report, fmt=..., dest=...), then sys.exit(0 if report.ok else 1).
+- Lines 59-61 catch ValueError and FileNotFoundError, print "error: <message>" to stderr, and exit 2.
+
+Module constants DEFAULT_STEPS (line 16) and DEFAULT_RULES (line 17) hold the default step and rule names. They are also used to build the --help text.
+
+Design choices
+
+- The module is a thin orchestrator. It has no business logic, so each stage can be tested alone.
+- Three distinct exit codes let a shell script tell "data is bad" (1) from "tool was misused or input unreadable" (2).
+- Steps and rules are plain strings, resolved by name in the transformer and validator registries. The CLI does not need to know what steps exist.
+- Defaults are module constants shared by the argument defaults and the help text, so the two cannot drift apart.
+- The report is written before the exit code is chosen, so the user always gets output when validation fails.
+- sys.exit(0 or 1) sits inside the try block. SystemExit is not an Exception subclass caught by the except clause, so this works, but it is easy to misread.
+
+Risks and missing error handling
+
+1. Narrow exception net (line 59). Only ValueError and FileNotFoundError are caught. These cases give a raw traceback instead of exit 2: PermissionError and IsADirectoryError when opening the input, any OSError when writing --output (disk full, read-only path), TypeError and AttributeError when a JSON array holds non-dict items (for example [1, 2]), and TypeError from add_flag when "value" is null. (json.JSONDecodeError and UnicodeDecodeError are ValueError subclasses, so they are caught.)
+2. Broad ValueError catch. A ValueError raised by a bug deep in a transformer, such as float("abc") in add_flag, is reported as "error: could not convert string to float" with exit 2. The message gives no hint of which stage or record failed.
+3. Empty-list asymmetry (lines 27-38). "--steps" with no values gives an empty list, so no transformation runs. "--rules" with no values gives an empty list, which validate() treats as "run all registered rules" (validator.py line 69). The two flags behave differently for the same input shape.
+4. Default list objects are passed straight from the module constants. Nothing mutates them today, but a later in-place change would corrupt the defaults.
+5. Flat imports (lines 10-13: "from data_loader import load"). The script only works when its own directory is on sys.path, so running it as a package module or from another working directory fails with ImportError.
+6. No check that --output is a writable path before the pipeline runs. A bad path fails only after all processing is done.
+7. --output silently overwrites an existing file. When --output is set, nothing prints to stdout, so a user may not notice a failed run except through the exit code.
+8. A report with zero records counts as passed (exit 0), because ok is failed == 0. An empty input file will look like success.
+9. There are no tests, logging, or --verbose option in this file.
